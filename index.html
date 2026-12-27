@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Empreinte numérique</title>
+<style>
+:root{--bg:#0a0e1c;--card:#121830;--line:#2a3358;--text:#e8ecff;--muted:#9aa5cf;--cyan:#22d9f2;--pink:#ff5ba7;--ok:#4ade9a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,"Segoe UI",sans-serif}
+main{max-width:960px;margin:0 auto;padding:40px 16px 64px}
+h1{margin:0;font-size:2rem;line-height:1.2}
+h2{font-size:1.15rem;margin:0 0 12px}
+p{margin:8px 0 0;color:var(--muted);max-width:65ch}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;margin-top:24px}
+form{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:end}
+label{display:grid;gap:4px;font-size:.875rem;color:var(--muted)}
+input,select,button{font:inherit;min-height:44px;border-radius:8px;border:1px solid var(--line);background:#0c1124;color:var(--text);padding:8px 12px;min-width:0;width:100%}
+button{cursor:pointer;width:auto}
+button:hover{border-color:var(--cyan)}
+button.primary{background:var(--cyan);border-color:var(--cyan);color:#04121a;font-weight:600}
+:focus-visible{outline:2px solid var(--pink);outline-offset:2px}
+.check{display:flex;align-items:center;gap:8px;min-height:44px}
+.check input{width:20px;min-height:20px;height:20px;accent-color:var(--cyan)}
+.bar{height:12px;border-radius:6px;background:#0c1124;border:1px solid var(--line);overflow:hidden;margin-top:12px}
+.bar span{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--cyan),var(--pink));transition:width .3s}
+.actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:16px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;min-width:640px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line)}
+th{color:var(--muted);font-size:.875rem;font-weight:600}
+tr.done td:first-child{color:var(--ok)}
+.empty{margin:0}
+@media (prefers-reduced-motion:reduce){.bar span{transition:none}}
+</style>
+</head>
+<body>
+<main>
+<h1>Empreinte numérique</h1>
+<p>Liste tes comptes en ligne, décide lesquels garder et suis ton ménage. Tout reste dans ce navigateur : rien n'est envoyé. N'y note jamais de mot de passe.</p>
+
+<section aria-labelledby="t-add">
+<h2 id="t-add">Ajouter un compte</h2>
+<form id="form">
+<label>Site<input id="site" required maxlength="80" autocomplete="off"></label>
+<label>Pseudo<input id="pseudo" maxlength="80" autocomplete="off"></label>
+<label>Décision<select id="decision">
+<option value="verifier">À vérifier</option>
+<option value="garder">Garder</option>
+<option value="supprimer">Supprimer</option>
+</select></label>
+<label class="check"><input type="checkbox" id="mfa">Double authentification</label>
+<button class="primary" type="submit">Ajouter</button>
+</form>
+</section>
+
+<section aria-labelledby="t-progress">
+<h2 id="t-progress">Avancement</h2>
+<div id="summary" role="status"></div>
+<div class="bar" aria-hidden="true"><span id="fill"></span></div>
+<p>Un compte est réglé s'il est supprimé, ou gardé avec la double authentification.</p>
+</section>
+
+<section aria-labelledby="t-list">
+<h2 id="t-list">Mes comptes</h2>
+<p class="empty" id="empty">Aucun compte pour l'instant. Commence par ton adresse e-mail principale.</p>
+<div class="scroll" id="wrap" hidden>
+<table>
+<thead><tr><th>Site</th><th>Pseudo</th><th>Décision</th><th>Double auth.</th><th>Retirer</th></tr></thead>
+<tbody id="rows"></tbody>
+</table>
+</div>
+<div class="actions"><button id="export" type="button">Exporter en CSV</button></div>
+</section>
+</main>
+<script>
+"use strict";
+const KEY = "empreinte-numerique-v1";
+const DECISIONS = { verifier: "À vérifier", garder: "Garder", supprimer: "Supprimer", supprime: "Supprimé" };
+const $ = id => document.getElementById(id);
+
+function load() {
+  try {
+    const data = JSON.parse(localStorage.getItem(KEY));
+    return Array.isArray(data) ? data.filter(a => a && typeof a.site === "string" && a.decision in DECISIONS) : [];
+  } catch { return []; }
+}
+let accounts = load();
+
+const isSettled = a => a.decision === "supprime" || (a.decision === "garder" && a.mfa);
+
+function progress(list) {
+  const done = list.filter(isSettled).length;
+  return { done, total: list.length, percent: list.length ? Math.round(done / list.length * 100) : 0 };
+}
+
+// Un tableur exécute les cellules qui commencent par = + - @ : on les neutralise.
+function csvCell(value) {
+  let text = String(value ?? "");
+  if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
+  return '"' + text.replace(/"/g, '""') + '"';
+}
+function toCsv(list) {
+  const rows = [["Site", "Pseudo", "Décision", "Double authentification"]]
+    .concat(list.map(a => [a.site, a.pseudo, DECISIONS[a.decision], a.mfa ? "Oui" : "Non"]));
+  return rows.map(r => r.map(csvCell).join(";")).join("\r\n");
+}
+
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(accounts)); } catch { /* stockage indisponible */ }
+  render();
+}
+
+function cell(row, child) {
+  const td = document.createElement("td");
+  td.append(child);
+  row.append(td);
+}
+
+function render() {
+  $("rows").replaceChildren(...accounts.map((a, i) => {
+    const tr = document.createElement("tr");
+    if (isSettled(a)) tr.className = "done";
+    cell(tr, a.site);
+    cell(tr, a.pseudo || "–");
+
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", "Décision pour " + a.site);
+    for (const [value, label] of Object.entries(DECISIONS)) select.add(new Option(label, value, false, value === a.decision));
+    select.onchange = () => { a.decision = select.value; save(); };
+    cell(tr, select);
+
+    const box = document.createElement("span");
+    box.className = "check";
+    const mfa = document.createElement("input");
+    mfa.type = "checkbox";
+    mfa.checked = a.mfa;
+    mfa.setAttribute("aria-label", "Double authentification pour " + a.site);
+    mfa.onchange = () => { a.mfa = mfa.checked; save(); };
+    box.append(mfa);
+    cell(tr, box);
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Retirer";
+    remove.setAttribute("aria-label", "Retirer " + a.site + " de la liste");
+    remove.onclick = () => { accounts.splice(i, 1); save(); };
+    cell(tr, remove);
+    return tr;
+  }));
+  const p = progress(accounts);
+  $("wrap").hidden = !p.total;
+  $("empty").hidden = !!p.total;
+  $("export").disabled = !p.total;
+  $("summary").textContent = p.total ? `${p.done} sur ${p.total} réglé${p.done > 1 ? "s" : ""} (${p.percent} %)` : "Rien à suivre pour l'instant.";
+  $("fill").style.width = p.percent + "%";
+}
+
+$("form").addEventListener("submit", event => {
+  event.preventDefault();
+  const site = $("site").value.trim();
+  if (!site) return;
+  accounts.push({ site, pseudo: $("pseudo").value.trim(), decision: $("decision").value, mfa: $("mfa").checked });
+  save();
+  $("form").reset();
+  $("site").focus();
+});
+
+$("export").addEventListener("click", () => {
+  const url = URL.createObjectURL(new Blob(["\ufeff" + toCsv(accounts)], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "empreinte-numerique.csv";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+render();
+</script>
+</body>
+</html>
